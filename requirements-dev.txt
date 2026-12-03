@@ -1,0 +1,12 @@
+# ── Dev / Test / Evaluation tooling ────────────────────────────
+# Install on top of runtime deps:  pip install -r requirements.txt -r requirements-dev.txt
+#
+# deepeval is intentionally unpinned to a floor (not a hard ==) because older
+# releases (e.g. 2.1.4) hard-pinned grpcio==1.60.1, which conflicts with the
+# grpcio-tools wheels available on Windows/py3.11. Newer releases relax this.
+
+pytest==8.3.4
+pytest-asyncio==0.25.2
+ruff==0.8.6
+
+deepeval>=3.0.0

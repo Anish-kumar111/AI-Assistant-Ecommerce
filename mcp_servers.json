@@ -1,0 +1,31 @@
+{
+  "servers": {
+    "git": {
+      "transport": "stdio",
+      "command": "uvx",
+      "args": ["mcp-server-git", "--repository", "."],
+      "enabled": false,
+      "description": "Git operations: status, diff, log, blame."
+    },
+    "filesystem": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "./data"],
+      "enabled": false,
+      "description": "Sandboxed file read/write within ./data."
+    },
+    "database": {
+      "transport": "stdio",
+      "command": "uvx",
+      "args": ["mcp-server-sqlite", "--db-path", "./ecommerce.db"],
+      "enabled": false,
+      "description": "Read-only structured queries over the operational DB."
+    },
+    "http_api": {
+      "transport": "sse",
+      "url": "http://localhost:9000/sse",
+      "enabled": false,
+      "description": "Internal order/shipping REST API bridge."
+    }
+  }
+}
