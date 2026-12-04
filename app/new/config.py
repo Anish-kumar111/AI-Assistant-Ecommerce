@@ -69,6 +69,7 @@ class Settings(BaseSettings):
 
     # ── Data ───────────────────────────────────────────────────
     SHOP_DB: str = "data/shop.db"
+    FRONTEND_DIR: str = "frontend/dist"   # built React UI served at "/" (npm run build)
 
     # ── Evaluation / guardrails ────────────────────────────────
     EVAL_LOG_PATH: str = "logs/eval.jsonl"

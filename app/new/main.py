@@ -14,11 +14,13 @@ Endpoints
   POST /kb/reload         re-index changed documents now and clear the semantic cache
   GET  /stats             online eval + usage aggregates
   GET  /health
+  GET  /                  chat UI (React app from frontend/dist, if built)
 """
 
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import uuid
@@ -28,6 +30,7 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import config, db
@@ -228,3 +231,9 @@ def health():
     return {"status": "ok", "environment": "v1", "llm_loaded": bool(config.OPENROUTER_API_KEY),
             "vector_backend": "numpy", "model": config.SMALL_MODEL_ID,
             "chunks": len(assistant.store.chunks), "kb_version": assistant.store.version}
+
+
+# ── chat UI (frontend/dist, built into the Docker image) ───────
+# Mounted last so every API route above takes precedence; "/" serves the React app.
+if os.path.isdir(config.FRONTEND_DIR):
+    app.mount("/", StaticFiles(directory=config.FRONTEND_DIR, html=True), name="ui")
