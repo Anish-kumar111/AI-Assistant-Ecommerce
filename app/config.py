@@ -29,7 +29,14 @@ class Settings(BaseSettings):
     api_host: str = "0.0.0.0"
     api_port: int = 8000
 
-    # ── Local LLM ──────────────────────────────────────────────
+    # ── LLM provider ───────────────────────────────────────────
+    # "openrouter" = hosted model via OpenRouter (default); "local" = Qwen 4-bit on GPU.
+    llm_provider: Literal["openrouter", "local"] = "openrouter"
+    openrouter_api_key: str = ""
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_model: str = "qwen/qwen3-30b-a3b-instruct-2507"
+
+    # ── Local LLM (only used when LLM_PROVIDER=local) ──────────
     llm_model_name: str = "Qwen/Qwen3-8B"
     llm_cache_dir: str = "D:/AI_Models/HuggingFace"
     llm_load_in_4bit: bool = True

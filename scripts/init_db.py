@@ -11,10 +11,11 @@ Usage:  python scripts/init_db.py   (run seed_products.py too for the catalog)
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 
-DB_PATH = Path("ecommerce.db")
+DB_PATH = Path(os.getenv("ECOMMERCE_DB", "ecommerce.db"))
 
 SCHEMA = """
 -- Drop legacy/changed tables so re-runs migrate cleanly:

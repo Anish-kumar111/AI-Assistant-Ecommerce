@@ -9,7 +9,16 @@ pydantic==2.11.7              # >=2.11.7 required by deepeval 4.x
 pydantic-settings==2.10.1     # >=2.10.1 required by deepeval 4.x
 python-multipart==0.0.20
 
-# ── Local LLM (Qwen3-8B, 4-bit) ────────────────────────────────
+# ── Hosted LLM (OpenRouter, OpenAI-compatible API) ─────────────
+openai>=1.60
+numpy>=1.26
+
+# ── Policy documents (PDF read for RAG + PDF generation) ───────
+pypdf>=5.0
+fpdf2>=2.8
+
+# ── Local LLM (Qwen3-8B, 4-bit) - only needed for LLM_PROVIDER=local
+# (torch is also used by sentence-transformers for local embeddings)
 torch==2.5.1
 transformers==4.48.0
 accelerate==1.2.1

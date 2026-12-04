@@ -1,0 +1,148 @@
+# CPU-only deployment for a small Linux VPS (2 vCPU / 4 GB RAM). LLM = OpenRouter.
+#
+#   docker compose -f docker-compose.vps.yml up -d --build              # v1 assistant on :8000
+#   docker compose -f docker-compose.vps.yml --profile https up -d      # + Caddy HTTPS (set DOMAIN)
+#   docker compose -f docker-compose.vps.yml --profile main up -d       # + original app (:8001) + Qdrant
+#
+# Memory budget (limits):  assistant 1.2 GB | main-api 1.2 GB | qdrant 512 MB | caddy 128 MB
+# -> everything together stays under ~3 GB, leaving room for the OS.
+
+name: bazaarly
+
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true                     # immutable root fs; state only in the volume
+  tmpfs:
+    - /tmp:size=64m
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+# Container paths. Listed under `environment` because it overrides .env (which may hold
+# Windows paths from local development, e.g. EMBEDDING_CACHE_DIR=D:/...).
+x-container-paths: &container-paths
+  EMBEDDING_CACHE_DIR: /opt/models
+  HF_HOME: /opt/models
+  EMBED_PROVIDER: ${EMBEDDINGS:-local}
+  STATE_DIR: /var/lib/assistant
+  SHOP_DB: /var/lib/assistant/shop.db
+  INDEX_DIR: /var/lib/assistant/index
+  RUNTIME_DB: /var/lib/assistant/usage.db
+  EVENT_LOG_PATH: /var/lib/assistant/logs/events.jsonl
+  EVAL_LOG_PATH: /var/lib/assistant/logs/eval.jsonl
+  ECOMMERCE_DB: /var/lib/assistant/ecommerce.db
+  SQL_DATABASE_URL: sqlite+aiosqlite:////var/lib/assistant/ecommerce.db
+  DOCS_DIR: /srv/data/docs
+  LLM_PROVIDER: openrouter
+
+x-build: &build
+  context: .
+  dockerfile: docker/Dockerfile.cpu
+  args:
+    EMBEDDINGS: ${EMBEDDINGS:-local}
+
+services:
+  assistant:
+    <<: *hardening
+    build: *build
+    image: bazaarly-assistant:${EMBEDDINGS:-local}
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *container-paths
+      # Only trust X-Forwarded-For from Caddy's fixed IP; the rate limiter keys on client IP,
+      # so trusting anyone else would let clients spoof their way past the daily limit.
+      FORWARDED_ALLOW_IPS: ${TRUSTED_PROXY_IP:-127.0.0.1}
+    ports:
+      # With the https profile set API_BIND=127.0.0.1 so the API is reachable only via Caddy.
+      - "${API_BIND:-0.0.0.0}:8000:8000"
+    volumes:
+      - assistant_state:/var/lib/assistant
+      # Policy PDFs live on the host: replace/edit them and the assistant re-indexes live.
+      - ./data/docs:/srv/data/docs:ro
+    deploy:
+      resources:
+        limits: { cpus: "1.5", memory: 1200M }
+    networks:
+      backend:
+        ipv4_address: 172.30.0.20
+
+  caddy:
+    profiles: [https]
+    <<: *hardening
+    image: caddy:2-alpine
+    read_only: false                  # caddy writes certs to /data and its own config
+    cap_add: [NET_BIND_SERVICE]
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [assistant]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 128M }
+    networks:
+      backend:
+        ipv4_address: 172.30.0.10
+
+  # ── original skill-orchestrated app (needs EMBEDDINGS=local) ──
+  qdrant:
+    profiles: [main]
+    image: qdrant/qdrant:v1.12.4
+    restart: unless-stopped
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 512M }
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    networks: [backend]
+
+  main-api:
+    profiles: [main]
+    <<: *hardening
+    build: *build
+    image: bazaarly-assistant:${EMBEDDINGS:-local}
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000",
+              "--workers", "1", "--timeout-keep-alive", "15", "--no-access-log"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *container-paths
+      QDRANT_URL: http://qdrant:6333
+    ports:
+      - "${API_BIND:-0.0.0.0}:8001:8000"
+    volumes:
+      - assistant_state:/var/lib/assistant
+    depends_on: [qdrant]
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 1200M }
+    networks: [backend]
+
+networks:
+  backend:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  assistant_state:
+  qdrant_data:
+  caddy_data:
+  caddy_config:

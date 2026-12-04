@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sqlite3
 import sys
 import uuid
@@ -74,7 +75,8 @@ def _embedding_text(p: dict) -> str:
 
 
 def _seed_sqlite(products: list[dict]) -> None:
-    conn = sqlite3.connect("ecommerce.db")
+    db_path = os.getenv("ECOMMERCE_DB", "ecommerce.db")
+    conn = sqlite3.connect(db_path)
     try:
         conn.executescript(PRODUCTS_TABLE)
         cols = [
@@ -95,7 +97,7 @@ def _seed_sqlite(products: list[dict]) -> None:
             rows,
         )
         conn.commit()
-        print(f"SQLite: upserted {len(rows)} products into ecommerce.db")
+        print(f"SQLite: upserted {len(rows)} products into {db_path}")
     finally:
         conn.close()
 

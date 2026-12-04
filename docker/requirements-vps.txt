@@ -1,0 +1,25 @@
+# Runtime deps for the CPU-only VPS image (no CUDA, no local LLM).
+# The v1 assistant (app/new) needs the first block; the second block is for the
+# original skill-orchestrated app (app/main.py, optional "main" compose profile).
+
+# ── API + v1 assistant ─────────────────────────────────────────
+fastapi==0.115.6
+uvicorn[standard]==0.34.0       # uvloop + httptools: fastest event loop / HTTP parser
+pydantic==2.11.7
+pydantic-settings==2.10.1
+python-multipart==0.0.20
+openai==2.44.0                  # OpenRouter speaks the OpenAI API
+numpy==2.4.6
+pypdf==7.2.0
+fpdf2==2.9.0
+
+# ── original app (app/main.py) ─────────────────────────────────
+qdrant-client==1.18.0
+sqlalchemy==2.0.36
+aiosqlite==0.20.0
+mcp==1.2.0
+structlog==24.4.0
+prometheus-client==0.21.1
+httpx==0.28.1
+tenacity==9.0.0
+orjson==3.10.13

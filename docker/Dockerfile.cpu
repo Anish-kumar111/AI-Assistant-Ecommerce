@@ -1,0 +1,107 @@
+# syntax=docker/dockerfile:1.7
+#
+# CPU-only image for a small VPS (2 vCPU / 4 GB RAM). The LLM runs on OpenRouter.
+#
+#   EMBEDDINGS=local       (default) MiniLM embeddings on CPU, baked into the image.
+#                          Free, offline, ~25 ms per query. Needed for the "main" app.
+#   EMBEDDINGS=openrouter  no torch at all -> much smaller image and ~150 MB RAM;
+#                          embeddings are a paid API call (fractions of a cent).
+#
+# Build:  docker build -f docker/Dockerfile.cpu --build-arg EMBEDDINGS=local -t bazaarly-assistant .
+
+ARG PYTHON_IMAGE=python:3.11-slim-bookworm
+
+# ── builder: install everything into a venv ────────────────────
+FROM ${PYTHON_IMAGE} AS builder
+ARG EMBEDDINGS=local
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_DEFAULT_TIMEOUT=120 \
+    PIP_RETRIES=10 \
+    VIRTUAL_ENV=/opt/venv \
+    PATH=/opt/venv/bin:$PATH \
+    HF_HOME=/opt/models
+RUN python -m venv /opt/venv && mkdir -p /opt/models
+
+COPY docker/requirements-vps.txt docker/requirements-embeddings.txt /tmp/
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install -r /tmp/requirements-vps.txt
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+    if [ "$EMBEDDINGS" = "local" ]; then \
+        pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu && \
+        pip install -r /tmp/requirements-embeddings.txt ; \
+    fi
+
+# Bake the embedding model in: containers start offline, no 90 MB download per deploy.
+RUN if [ "$EMBEDDINGS" = "local" ]; then \
+        python -c "from sentence_transformers import SentenceTransformer as S; \
+S('sentence-transformers/all-MiniLM-L6-v2', cache_folder='/opt/models')" ; \
+    fi
+
+# Trim the venv: test suites, C headers and build-only tooling are dead weight at runtime.
+RUN find /opt/venv -depth -type d \( -name tests -o -name test \) -path '*/site-packages/*' \
+        -not -path '*/torch/testing*' -exec rm -rf {} + ; \
+    rm -rf /opt/venv/lib/python3.11/site-packages/torch/include \
+           /opt/venv/lib/python3.11/site-packages/pip /opt/venv/bin/pip*
+
+# ── runtime: slim base + venv + app ────────────────────────────
+FROM ${PYTHON_IMAGE} AS runtime
+ARG EMBEDDINGS=local
+ENV PATH=/opt/venv/bin:$PATH \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    # embeddings: baked model, never touch the network
+    EMBED_PROVIDER=${EMBEDDINGS} \
+    HF_HOME=/opt/models \
+    EMBEDDING_CACHE_DIR=/opt/models \
+    HF_HUB_OFFLINE=1 \
+    TRANSFORMERS_OFFLINE=1 \
+    # 2 vCPU box: don't oversubscribe BLAS / tokenizer threads; cap glibc malloc arenas
+    OMP_NUM_THREADS=2 \
+    MKL_NUM_THREADS=2 \
+    OPENBLAS_NUM_THREADS=2 \
+    TOKENIZERS_PARALLELISM=false \
+    MALLOC_ARENA_MAX=2 \
+    # all mutable state lives in one volume
+    STATE_DIR=/var/lib/assistant \
+    SHOP_DB=/var/lib/assistant/shop.db \
+    INDEX_DIR=/var/lib/assistant/index \
+    RUNTIME_DB=/var/lib/assistant/usage.db \
+    EVENT_LOG_PATH=/var/lib/assistant/logs/events.jsonl \
+    EVAL_LOG_PATH=/var/lib/assistant/logs/eval.jsonl \
+    ECOMMERCE_DB=/var/lib/assistant/ecommerce.db \
+    SQL_DATABASE_URL=sqlite+aiosqlite:////var/lib/assistant/ecommerce.db \
+    DOCS_DIR=/srv/data/docs
+
+RUN useradd --system --uid 10001 --home-dir /srv --shell /usr/sbin/nologin app \
+    && mkdir -p /var/lib/assistant && chown app:app /var/lib/assistant
+
+COPY --from=builder /opt/venv /opt/venv
+COPY --from=builder /opt/models /opt/models
+
+WORKDIR /srv
+COPY app ./app
+COPY scripts ./scripts
+COPY mcp_servers.json ./
+COPY data/products.json ./data/products.json
+COPY data/docs ./data/docs
+COPY data/docs_src ./data/docs_src
+COPY docker/entrypoint.sh /entrypoint.sh
+RUN sed -i 's/\r$//' /entrypoint.sh && chmod 0755 /entrypoint.sh \
+    && python -m compileall -q app scripts
+
+USER app
+EXPOSE 8000
+VOLUME ["/var/lib/assistant"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)" || exit 1
+
+ENTRYPOINT ["/entrypoint.sh"]
+# One worker: sessions, semantic cache and /stats are in-process, and each extra worker
+# with local embeddings costs ~0.5 GB. The LLM call is I/O bound, so one worker (with
+# FastAPI's thread pool) handles dozens of concurrent chats. --limit-concurrency sheds
+# load with 503 instead of running out of memory.
+CMD ["uvicorn", "app.new.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", \
+     "--proxy-headers", "--timeout-keep-alive", "15", "--limit-concurrency", "64", \
+     "--no-server-header", "--no-access-log"]

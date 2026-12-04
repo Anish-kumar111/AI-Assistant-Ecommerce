@@ -164,14 +164,3 @@ class LocalLLM:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
         return await self.chat(messages, **kwargs)  # type: ignore[arg-type]
-
-
-_llm: LocalLLM | None = None
-
-
-def get_llm() -> LocalLLM:
-    """Return the process-wide LocalLLM instance (model loaded lazily/at startup)."""
-    global _llm
-    if _llm is None:
-        _llm = LocalLLM()
-    return _llm

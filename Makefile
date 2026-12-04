@@ -1,4 +1,4 @@
-.PHONY: install run dev test eval lint fmt up down ingest
+.PHONY: install run dev test eval lint fmt up down ingest v1-data v1-dev v1-eval v1-eval-full vps-up vps-down vps-logs vps-stats
 
 install:
 	pip install -r requirements.txt
@@ -29,3 +29,32 @@ up:
 
 down:
 	docker compose down
+
+# ── v1 assistant (OpenRouter + policy PDFs + SQLite) ───────────
+v1-data:
+	python scripts/build_policy_pdfs.py
+	python scripts/seed_shop_db.py
+
+v1-dev:
+	uvicorn app.new.main:app --reload --port 8000
+
+v1-eval:
+	python scripts/eval_v1.py --retrieval-only
+
+v1-eval-full:
+	python scripts/eval_v1.py --judge
+
+# ── small VPS deployment (CPU-only, 2 vCPU / 4 GB) ─────────────
+VPS = docker compose -f docker-compose.vps.yml
+
+vps-up:
+	$(VPS) up -d --build
+
+vps-down:
+	$(VPS) down
+
+vps-logs:
+	$(VPS) logs -f --tail=100 assistant
+
+vps-stats:
+	docker stats --no-stream

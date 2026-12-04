@@ -1,0 +1,5 @@
+# Local (CPU) embeddings - only installed when building with EMBEDDINGS=local.
+# torch itself is installed first from the CPU-only index (see Dockerfile.cpu);
+# the default PyPI wheel would drag in ~3 GB of CUDA libraries.
+sentence-transformers==3.3.1
+transformers==4.48.0

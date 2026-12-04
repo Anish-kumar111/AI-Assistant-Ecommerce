@@ -1,11 +1,67 @@
 # Ecommerce Support Agent
 
-An enterprise, **fully-local** ecommerce customer-support agent. A FastAPI
+An enterprise ecommerce customer-support agent. The LLM runs on **OpenRouter** by
+default (`LLM_PROVIDER=openrouter`); set `LLM_PROVIDER=local` to use the original
+4-bit local Qwen model instead. A FastAPI
 service routes each user turn through a **Skill Orchestrator** to one of its
 skills — **Product Search**, **RAG**, **SQL**, **Coding** — each backed by a
 locally-hosted, 4-bit quantized LLM (Qwen3-8B), MCP tool servers, and a vector
 database. Every turn is scored by an evaluation layer and surfaced as logs +
 Prometheus metrics, with a `deepeval` suite gating quality in CI.
+
+> **Deploying to a small Linux VPS (2 vCPU / 4 GB, no GPU)?** See
+> [docker/README-vps.md](docker/README-vps.md): `docker compose -f docker-compose.vps.yml up -d --build`.
+
+## v1 assistant (`app/new`): OpenRouter + policy PDFs + guardrails
+
+A leaner, cost-aware service with no GPU, Qdrant or Docker required. Its behaviour
+is driven by four policy PDFs in `data/docs/`: Refund, Product Listing, GST
+Compliance and Restricted Products.
+
+```bash
+pip install -r requirements.txt
+# add OPENROUTER_API_KEY to .env (see .env.example)
+make v1-data      # build policy PDFs from data/docs_src/*.md + seed data/shop.db
+make v1-dev       # uvicorn app.new.main:app --reload --port 8000
+make v1-eval      # offline eval: routing, guardrails, retrieval (no API key needed)
+make v1-eval-full # + real answers, keyword checks, LLM-as-judge faithfulness
+pytest tests/v1   # 59 unit tests, fully mocked
+```
+
+**Change a policy and the AI changes.** Edit `data/docs_src/refund_policy.md` and
+run `python scripts/build_policy_pdfs.py` (or drop any PDF/MD/TXT into `data/docs/`).
+The running server notices the changed file within `DOCS_WATCH_SECONDS`. It re-embeds
+only that file and clears the semantic cache, so no stale answers are served. Use
+`POST /kb/reload` to force it.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /chat`, `POST /chat/stream` (SSE), `POST /v1/chat` (React UI) | chat, rate limited |
+| `GET /products?category=&max_price=&min_ram_gb=&in_stock_only=`, `GET /products/{id}`, `GET /orders/{id}` | database fetch API (also the agent's tools) |
+| `GET /kb/documents`, `POST /kb/reload` | knowledge base |
+| `GET /stats`, `GET /rate-limit`, `GET /health` | online eval aggregates, quota, health |
+
+How a turn is handled:
+
+1. **Input guardrails** (no LLM). Blocks prompt injection and requests to buy prohibited
+   items. Redacts PII (email, phone, card numbers with a Luhn check, Aadhaar, PAN,
+   GSTIN, OTP/CVV) before anything reaches the model or the logs.
+2. **Rate limit.** 100 requests per client per UTC day, stored in SQLite with one atomic
+   UPSERT. Returns 429 with `Retry-After` and `X-RateLimit-*` headers. A daily token cap
+   also returns 429.
+3. **Rule-based router.** Greetings get a canned reply. Order IDs and product questions go
+   to the tool agent. Everything else goes to RAG.
+4. **RAG.** The question is embedded once, and that vector is used for both the semantic
+   cache (cosine threshold, TTL, LRU eviction) and the numpy cosine search. If no chunk
+   reaches `MIN_RETRIEVAL_SCORE`, the reply is "I don't know" with zero LLM calls.
+5. **Tool agent.** A bounded loop (`MAX_TOOL_STEPS`) calls `get_order_status`,
+   `search_products` and `get_product_details`. A known order ID is fetched before the
+   first call, so most order questions need one LLM call. Policy excerpts are added to the
+   prompt, so order-specific answers follow the current policy.
+6. **Output guardrails.** Redacts PII, blocks system-prompt leaks, corrects false claims
+   such as "I processed your refund", and flags numbers that appear in no evidence.
+7. **Online eval.** Scores each turn for grounding, number grounding, citations, relevance
+   and refusals. Results are aggregated in `/stats` and logged to `logs/eval.jsonl`.
 
 ## Architecture
 

@@ -1,0 +1,16 @@
+# HTTPS reverse proxy (compose profile "https"). Caddy gets a Let's Encrypt certificate
+# for $DOMAIN automatically. Point the domain's DNS A record at the VPS first.
+{$DOMAIN} {
+	encode zstd gzip
+
+	reverse_proxy assistant:8000 {
+		# Server-Sent Events (/chat/stream): forward tokens immediately, no buffering.
+		flush_interval -1
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+}

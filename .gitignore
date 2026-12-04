@@ -15,7 +15,11 @@ venv/
 .chroma/
 *.db
 *.sqlite3
-data/
+data/*
+# ...but keep the source data needed to rebuild everything
+!data/products.json
+!data/docs/
+!data/docs_src/
 models/
 D:/AI_Models/
 
