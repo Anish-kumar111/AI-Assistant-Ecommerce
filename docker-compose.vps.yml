@@ -59,7 +59,7 @@ services:
       FORWARDED_ALLOW_IPS: ${TRUSTED_PROXY_IP:-127.0.0.1}
     ports:
       # With the https profile set API_BIND=127.0.0.1 so the API is reachable only via Caddy.
-      - "${API_BIND:-0.0.0.0}:8000:8000"
+      - "${API_BIND:-0.0.0.0}:${HOST_PORT:-8000}:8000"
     volumes:
       - assistant_state:/var/lib/assistant
       # Policy PDFs live on the host: replace/edit them and the assistant re-indexes live.
@@ -126,7 +126,7 @@ services:
       <<: *container-paths
       QDRANT_URL: http://qdrant:6333
     ports:
-      - "${API_BIND:-0.0.0.0}:8001:8000"
+      - "${API_BIND:-0.0.0.0}:${MAIN_HOST_PORT:-8001}:8000"
     volumes:
       - assistant_state:/var/lib/assistant
     depends_on: [qdrant]
